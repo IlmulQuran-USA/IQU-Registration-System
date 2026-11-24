@@ -1,0 +1,26 @@
+# Files that must never ship in the plugin zip (the plugin folder is web-accessible)
+CLAUDE.md
+DESIGN.md
+PRODUCT.md
+SETUP-BN.md
+.distignore
+.mcp.json
+.claude
+.agents
+.impeccable
+.playwright-mcp
+node_modules
+setup-claude.ps1
+setup-claude.sh
+make-release.ps1
+make-release.sh
+skills-lock.json
+.git
+.gitignore
+*.zip
+# Local dev files already in this project (not in the 3.7.20 release zip)
+docs
+README-BILLING*
+bs-config.js
+package.json
+package-lock.json
