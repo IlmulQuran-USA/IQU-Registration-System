@@ -271,6 +271,59 @@
   background: color-mix(in srgb, var(--iqu-navy) 85%, var(--iqu-text1));
 }
 
+/* 3.7.21: Send / Resend email on a row — the billing email's own blue (IQU_Billing_Email::BLUE, 9:1 on white).
+   A <button>, so font and box are reset to match the <a> action buttons next to it. */
+.iqu-billing {
+  --iqu-email-blue: #1e4d6b; /* = IQU_Billing_Email::BLUE */
+}
+
+.iqu-billing .iqu-action-btn--email {
+  margin: 0;
+  font-family: inherit;
+  line-height: inherit;
+  color: var(--iqu-email-blue);
+  border-color: var(--iqu-email-blue);
+}
+
+.iqu-billing .iqu-action-btn--email:hover,
+.iqu-billing .iqu-action-btn--email:focus-visible {
+  color: var(--iqu-email-blue);
+  background: color-mix(in srgb, var(--iqu-email-blue) var(--iqu-tint), var(--iqu-bg1));
+}
+
+.iqu-billing .iqu-action-btn--email:disabled,
+.iqu-billing .iqu-action-btn--email[aria-busy="true"] {
+  cursor: progress;
+  background: color-mix(in srgb, var(--iqu-email-blue) var(--iqu-tint), var(--iqu-bg1));
+}
+
+/* 3.7.22: "Send email to selected" in the bulk bar — the size of "Send payment links to selected"
+   (.iqu-btn-ghost has the billing .iqu-btn size), in the billing email's blue. */
+.iqu-billing .iqu-btn-ghost.iqu-btn-email {
+  color: var(--iqu-email-blue);
+  border-color: var(--iqu-email-blue);
+}
+
+.iqu-billing .iqu-btn-ghost.iqu-btn-email:hover,
+.iqu-billing .iqu-btn-ghost.iqu-btn-email:focus-visible {
+  color: var(--iqu-email-blue);
+  border-color: var(--iqu-email-blue);
+  background: color-mix(in srgb, var(--iqu-email-blue) var(--iqu-tint), var(--iqu-bg1));
+}
+
+.iqu-billing .iqu-btn-ghost.iqu-btn-email:disabled,
+.iqu-billing .iqu-btn-ghost.iqu-btn-email:disabled:hover {
+  background: var(--iqu-bg1);
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.iqu-billing .iqu-btn-ghost.iqu-btn-email[aria-busy="true"] {
+  opacity: 1; /* "Sending…" stays readable while the page goes */
+  cursor: progress;
+  background: color-mix(in srgb, var(--iqu-email-blue) var(--iqu-tint), var(--iqu-bg1));
+}
+
 /* ── Bulk bar (Students tab) ────────────────────────────────── */
 .iqu-billing-bulkbar {
   flex-wrap: wrap;

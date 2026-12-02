@@ -399,7 +399,7 @@ class IQU_Billing_Send
                 <form method="post" action="<?php echo $post; ?>">
                     <input type="hidden" name="action" value="<?php echo esc_attr(self::A_EMAIL); ?>"><input type="hidden" name="account" value="<?php echo (int) $acc['id']; ?>">
                     <?php wp_nonce_field(self::A_EMAIL . '_' . $acc['id']); ?>
-                    <button class="iqu-btn-ghost"><?php echo $acc['email_sent_at'] ? 'Resend email' : 'Send email'; ?></button>
+                    <button class="iqu-btn-ghost"><?php echo esc_html(self::email_button_label($acc)); ?></button>
                 </form>
                 <form method="post" action="<?php echo $post; ?>" onsubmit="return confirm('The old link will stop working at once. Continue?');">
                     <input type="hidden" name="action" value="<?php echo esc_attr(self::A_RESET); ?>"><input type="hidden" name="account" value="<?php echo (int) $acc['id']; ?>">
@@ -697,7 +697,58 @@ class IQU_Billing_Send
         $ok  = self::send_email($acc);
         $why = self::email_blocked_reason($acc);
         self::notice($ok ? ['type' => 'success', 'items' => ['Email sent to ' . $acc['contact_email'] . '.']] : ['type' => 'error', 'items' => [$why ?: 'The email could not be sent. Check the site email settings, or send the message on WhatsApp.']]);
+        // 3.7.21: from a Student Billing row (back=list) → back to that list, same filter, search and page; the notice is shown there
+        if (sanitize_key(wp_unslash((string) ($_POST['back'] ?? ''))) === 'list' && class_exists('IQU_Billing_Page')) {
+            wp_safe_redirect(IQU_Billing_Page::list_url_from_referer(true));
+            exit;
+        }
         self::to_message((int) $acc['id']);
+    }
+
+    /** 3.7.21: "Resend email" once an email went out, otherwise "Send email" (Message screen and Student Billing rows). */
+    public static function email_button_label(array $acc): string
+    {
+        return !empty($acc['email_sent_at']) ? 'Resend email' : 'Send email';
+    }
+
+    /**
+     * 3.7.21: the one form the Student Billing rows' email buttons submit (form="iqu-email-form").
+     * Printed once, outside #iqu-bulk-form (no nested forms) and outside the live-search region,
+     * so rows that live search prints still find it. The list's address goes in _wp_http_referer
+     * (billing page script updates it on submit) for the way back.
+     */
+    public static function list_email_form(): string
+    {
+        if (!current_user_can(self::CAP)) return '';
+        return '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" id="iqu-email-form" hidden>'
+            . '<input type="hidden" name="action" value="' . esc_attr(self::A_EMAIL) . '">'
+            . '<input type="hidden" name="back" value="list">'
+            . wp_referer_field(false)
+            . '</form>';
+    }
+
+    /**
+     * 3.7.21: Send / Resend email on a Student Billing row. A button of #iqu-email-form: the account
+     * is its value, the per-account nonce (the Message screen's) rides in formaction. handle_email()
+     * sends exactly what the Message screen's button sends.
+     */
+    public static function list_email_button(array $acc): string
+    {
+        if (!current_user_can(self::CAP)) return '';
+        $id  = (int) $acc['id'];
+        $url = add_query_arg('_wpnonce', wp_create_nonce(self::A_EMAIL . '_' . $id), admin_url('admin-post.php'));
+        return '<button type="submit" class="iqu-action-btn iqu-action-btn--email" form="iqu-email-form" name="account" value="' . $id . '"'
+            . ' formaction="' . esc_url($url) . '">' . esc_html(self::email_button_label($acc)) . '</button>';
+    }
+
+    /** 3.7.21: prints (once) the notice left by an action, on the Student Billing list. */
+    public static function flash_notice(): void
+    {
+        $key = self::TX . get_current_user_id();
+        $n   = get_transient($key);
+        if (!$n) return;
+        delete_transient($key);
+        self::print_notice($n);
     }
 
     public static function handle_whatsapp(): void

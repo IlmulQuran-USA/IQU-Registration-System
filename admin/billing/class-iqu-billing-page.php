@@ -28,6 +28,7 @@ class IQU_Billing_Page
     private const CAP          = 'manage_options';
     private const A_BULK       = 'iqu_billing_bulk_send';
     public const A_EXPORT      = 'iqu_billing_students_export'; // 3.7.20
+    private const A_BULK_EMAIL = 'iqu_billing_bulk_email'; // 3.7.22: Send email to selected
     private const TX           = 'iqu_billing_bulk_';
     /** Rows per page, as on the dashboard: 10 / 20 / 30, default 10. */
     private const BULK_MAX     = 25;
@@ -40,6 +41,7 @@ class IQU_Billing_Page
         add_action('admin_menu', [__CLASS__, 'register'], 19);
         add_action('admin_head', [__CLASS__, 'hide_tab_pages']); // after WordPress has checked access
         add_action('admin_post_' . self::A_BULK, [__CLASS__, 'handle_bulk']);
+        add_action('admin_post_' . self::A_BULK_EMAIL, [__CLASS__, 'handle_bulk_email']); // 3.7.22
         add_action('admin_post_' . self::A_EXPORT, [__CLASS__, 'handle_export']); // 3.7.20
         add_action('admin_enqueue_scripts', [__CLASS__, 'enqueue_style']);
         // more than IQU_Pager::LOCAL_MAX students: the table card alone, for live search and paging
@@ -273,28 +275,37 @@ class IQU_Billing_Page
         $not_set_up_total = 0.0;
         foreach ($rows as $r) if ($r['group'] === 'not_set_up') $not_set_up_total += (float) $r['p']['net'];
         ?>
-        <div class="wrap iqu-admin-wrap iqu-billing">
-            <?php self::tabs('students'); ?>
-            <?php self::page_header('Student Billing', 'Everyone on monthly tuition. Send payment links to families who are not set up yet, and follow up on payment problems.'); ?>
-            <?php echo class_exists('IQU_Billing_Stop_Admin') ? IQU_Billing_Stop_Admin::left_notice() : ''; // 3.7.9; escaped inside ?>
+<div class="wrap iqu-admin-wrap iqu-billing">
+    <?php self::tabs('students'); ?>
+    <?php self::page_header('Student Billing', 'Everyone on monthly tuition. Send payment links to families who are not set up yet, and follow up on payment problems.'); ?>
+    <?php echo class_exists('IQU_Billing_Stop_Admin') ? IQU_Billing_Stop_Admin::left_notice() : ''; // 3.7.9; escaped inside ?>
+    <?php IQU_Billing_Send::flash_notice(); // 3.7.21: "Email sent to …" / why not, after a row's Send email; escaped inside ?>
 
-            <?php $missing = count(array_filter($rows, fn($r) => !$r['acc'] && IQU_Billing_Pricing::course_missing($r['reg']))); if ($missing): ?>
-                <div class="notice notice-warning inline" data-course-missing-notice><p>
-                    <strong><?php echo $missing === 1 ? '1 student has no course.' : $missing . ' students have no course.'; ?></strong>
-                    Billing cannot start for their families until a course is chosen, because the monthly fee depends on it.
-                    <a href="<?php echo esc_url($list(['show' => 'needs_course'])); ?>" data-iqu-set="show=needs_course" data-iqu-set-for="iqu-students">Show them</a>, then use <em>Choose course</em> on each row.
-                </p></div>
-            <?php endif; ?>
+    <?php $missing = count(array_filter($rows, fn($r) => !$r['acc'] && IQU_Billing_Pricing::course_missing($r['reg']))); if ($missing): ?>
+    <div class="notice notice-warning inline" data-course-missing-notice>
+        <p>
+            <strong><?php echo $missing === 1 ? '1 student has no course.' : $missing . ' students have no course.'; ?></strong>
+            Billing cannot start for their families until a course is chosen, because the monthly fee depends on it.
+            <a href="<?php echo esc_url($list(['show' => 'needs_course'])); ?>" data-iqu-set="show=needs_course"
+                data-iqu-set-for="iqu-students">Show them</a>, then use <em>Choose course</em> on each row.
+        </p>
+    </div>
+    <?php endif; ?>
 
-            <?php if (!IQU_Stripe::is_ready()): ?>
-                <div class="notice notice-error inline"><p><?php echo esc_html(IQU_Stripe::not_ready_reason()); ?></p></div>
-            <?php elseif (IQU_Stripe::expected_mode() === 'test'): ?>
-                <div class="notice notice-warning inline"><p><strong>Test mode.</strong> No real money moves, and emails only go to our own addresses — never to families.</p></div>
-            <?php endif; ?>
+    <?php if (!IQU_Stripe::is_ready()): ?>
+    <div class="notice notice-error inline">
+        <p><?php echo esc_html(IQU_Stripe::not_ready_reason()); ?></p>
+    </div>
+    <?php elseif (IQU_Stripe::expected_mode() === 'test'): ?>
+    <div class="notice notice-warning inline">
+        <p><strong>Test mode.</strong> No real money moves, and emails only go to our own addresses — never to families.
+        </p>
+    </div>
+    <?php endif; ?>
 
-            <!-- ── Metric Cards ─────────────────────────────── -->
-            <div class="iqu-metrics">
-                <?php
+    <!-- ── Metric Cards ─────────────────────────────── -->
+    <div class="iqu-metrics">
+        <?php
                 $cards = [
                     // label, value, accent, icon (IQU_Icons), tone, sub-line
                     ['Monthly students', (string) $counts['all'], 'total', 'users', 'navy', ''],
@@ -303,73 +314,203 @@ class IQU_Billing_Page
                     ['Payment problems', (string) $counts['failed'], 'problem', 'alert-circle', 'red', ''],
                 ];
                 foreach ($cards as [$label, $value, $accent, $icon, $tone, $sub]): ?>
-                    <div class="iqu-metric iqu-stat">
-                        <div class="iqu-metric-accent iqu-metric-accent--<?php echo $accent; ?>"></div>
-                        <?php echo IQU_Icons::stat_head($icon, $tone, esc_html($value)); ?>
-                        <div class="iqu-metric-lbl"><?php echo esc_html($label); ?></div>
-                        <?php if ($sub !== ''): ?><div class="iqu-metric-sub"><?php echo esc_html($sub); ?></div><?php endif; ?>
-                    </div>
-                <?php endforeach; ?>
-            </div>
+        <div class="iqu-metric iqu-stat">
+            <div class="iqu-metric-accent iqu-metric-accent--<?php echo $accent; ?>"></div>
+            <?php echo IQU_Icons::stat_head($icon, $tone, esc_html($value)); ?>
+            <div class="iqu-metric-lbl"><?php echo esc_html($label); ?></div>
+            <?php if ($sub !== ''): ?><div class="iqu-metric-sub"><?php echo esc_html($sub); ?></div><?php endif; ?>
+        </div>
+        <?php endforeach; ?>
+    </div>
 
-            <!-- ── Status filter ────────────────────────────── -->
-            <nav class="iqu-seg iqu-billing-filters" aria-label="Billing status" data-iqu-tabs="is-active">
-                <?php foreach (self::GROUPS as $key => $label): // with JavaScript a pill filters the list in place (data-iqu-set) ?>
-                    <a href="<?php echo esc_url($list(['show' => $key])); ?>" class="iqu-seg-pill<?php echo $filter === $key ? ' is-active' : ''; ?>"<?php echo $filter === $key ? ' aria-current="page"' : ''; ?> data-iqu-set="show=<?php echo $key === 'all' ? '' : esc_attr($key); ?>" data-iqu-set-for="iqu-students"><span class="iqu-seg-dot iqu-seg-dot--<?php echo esc_attr(self::GROUP_TONES[$key] ?? 'neutral'); ?>" aria-hidden="true"></span><?php echo esc_html($label); ?><span class="iqu-billing-count"><?php echo (int) $counts[$key]; ?></span></a>
-                <?php endforeach; ?>
-            </nav>
+    <!-- ── Status filter ────────────────────────────── -->
+    <nav class="iqu-seg iqu-billing-filters" aria-label="Billing status" data-iqu-tabs="is-active">
+        <?php foreach (self::GROUPS as $key => $label): // with JavaScript a pill filters the list in place (data-iqu-set) ?>
+        <a href="<?php echo esc_url($list(['show' => $key])); ?>"
+            class="iqu-seg-pill<?php echo $filter === $key ? ' is-active' : ''; ?>"
+            <?php echo $filter === $key ? ' aria-current="page"' : ''; ?>
+            data-iqu-set="show=<?php echo $key === 'all' ? '' : esc_attr($key); ?>"
+            data-iqu-set-for="iqu-students"><span
+                class="iqu-seg-dot iqu-seg-dot--<?php echo esc_attr(self::GROUP_TONES[$key] ?? 'neutral'); ?>"
+                aria-hidden="true"></span><?php echo esc_html($label); ?><span
+                class="iqu-billing-count"><?php echo (int) $counts[$key]; ?></span></a>
+        <?php endforeach; ?>
+    </nav>
 
-            <!-- ── Filter Bar ────────────────────────────────── -->
-            <div class="iqu-billing-toolbar">
-                <form method="get" action="<?php echo esc_url(admin_url('admin.php')); ?>" class="iqu-filter-bar" role="search" data-iqu-live="iqu-students">
-                    <input type="hidden" name="page" value="<?php echo esc_attr(self::SLUG); ?>">
-                    <?php if ($filter !== 'all'): ?><input type="hidden" name="show" value="<?php echo esc_attr($filter); ?>"><?php endif; ?>
-                    <?php if ($per !== IQU_Pager::DEFAULT): ?><input type="hidden" name="per_page" value="<?php echo (int) $per; ?>"><?php endif; ?>
-                    <label class="screen-reader-text" for="iqu-q">Search students</label>
-                    <input id="iqu-q" type="search" name="q" value="<?php echo esc_attr($q); ?>" placeholder="Name, email, WhatsApp or IQU number" data-iqu-search="contains">
-                    <?php echo IQU_Pager::live_status() . IQU_Pager::noscript_submit('Search', 'iqu-btn iqu-btn--secondary'); // results update as you type ?>
-                </form>
-                <div class="iqu-btn-group iqu-billing-toolbar-actions">
-                    <?php echo self::import_choice(); // Import → CSV or Excel: the Import page, set to that file type ?>
-                    <?php // 3.7.20: Export → CSV or Excel of this list (pill + search, every page); pager.js keeps the links on the list's filter
+    <!-- ── Filter Bar ────────────────────────────────── -->
+    <div class="iqu-billing-toolbar">
+        <form method="get" action="<?php echo esc_url(admin_url('admin.php')); ?>" class="iqu-filter-bar" role="search"
+            data-iqu-live="iqu-students">
+            <input type="hidden" name="page" value="<?php echo esc_attr(self::SLUG); ?>">
+            <?php if ($filter !== 'all'): ?><input type="hidden" name="show"
+                value="<?php echo esc_attr($filter); ?>"><?php endif; ?>
+            <?php if ($per !== IQU_Pager::DEFAULT): ?><input type="hidden" name="per_page"
+                value="<?php echo (int) $per; ?>"><?php endif; ?>
+            <label class="screen-reader-text" for="iqu-q">Search students</label>
+            <input id="iqu-q" type="search" name="q" value="<?php echo esc_attr($q); ?>"
+                placeholder="Name, email, WhatsApp or IQU number" data-iqu-search="contains">
+            <?php echo IQU_Pager::live_status() . IQU_Pager::noscript_submit('Search', 'iqu-btn iqu-btn--secondary'); // results update as you type ?>
+        </form>
+        <div class="iqu-btn-group iqu-billing-toolbar-actions">
+            <?php echo self::import_choice(); // Import → CSV or Excel: the Import page, set to that file type ?>
+            <?php // 3.7.20: Export → CSV or Excel of this list (pill + search, every page); pager.js keeps the links on the list's filter
                     echo IQU_Export::choice(['label' => 'Export', 'class' => 'iqu-btn iqu-btn--secondary', 'icon' => self::icon('download'), 'href' => self::export_url($filter, $q),
                         'attrs' => ['data-iqu-export' => 'show,q', 'data-iqu-export-for' => 'iqu-students']]); // escaped inside ?>
-                    <a href="<?php echo esc_url(admin_url('admin.php?page=iqu-billing-add-student')); ?>" class="iqu-btn iqu-btn--primary"><?php echo self::icon('plus-alt2'); ?>Add existing student</a>
-                </div>
-            </div>
-
-            <?php self::students_region($c); ?>
-            <?php echo class_exists('IQU_Billing_Stop_Admin') ? IQU_Billing_Stop_Admin::left_dialog() : ''; // 3.7.9: the Left dialog, once; escaped inside ?>
+            <a href="<?php echo esc_url(admin_url('admin.php?page=iqu-billing-add-student')); ?>"
+                class="iqu-btn iqu-btn--primary"><?php echo self::icon('plus-alt2'); ?>Add existing student</a>
         </div>
-        <script>
-        (function () {
-            // Delegated: live search replaces the table, so the elements are looked up on every change.
-            function sync() {
-                var form = document.getElementById('iqu-bulk-form'), btn = document.getElementById('iqu-bulk-btn');
-                if (!form || !btn) return;
-                var n = form.querySelectorAll('input[name="ids[]"]:checked').length;
-                btn.disabled = n === 0;
-                btn.textContent = n ? 'Send payment links to ' + n + ' selected' : 'Send payment links to selected';
-            }
-            // A row that leaves the page (another page, search or pill) is no longer selected, as when the page reloaded.
-            document.addEventListener('iqu:paged', function (e) {
-                if (!e.target.closest || !e.target.closest('#iqu-bulk-form')) return;
-                document.querySelectorAll('#iqu-bulk-form tr[hidden] input[name="ids[]"]:checked').forEach(function (b) { b.checked = false; });
-                var all = document.getElementById('iqu-all');
-                if (all) all.checked = false;
-                sync();
+    </div>
+
+    <?php self::students_region($c); ?>
+    <?php echo class_exists('IQU_Billing_Stop_Admin') ? IQU_Billing_Stop_Admin::left_dialog() : ''; // 3.7.9: the Left dialog, once; escaped inside ?>
+    <?php echo IQU_Billing_Send::list_email_form(); // 3.7.21: the rows' Send email buttons submit this form (no nested forms); escaped inside ?>
+    <?php // 3.7.22: "Send email to selected" submits this form (POST + nonce); the script adds the ticked accounts[] ?>
+    <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>" id="iqu-bulk-email-form"
+        data-max="<?php echo (int) self::BULK_MAX; ?>" hidden>
+        <input type="hidden" name="action" value="<?php echo esc_attr(self::A_BULK_EMAIL); ?>">
+        <?php wp_nonce_field(self::A_BULK_EMAIL); ?>
+    </form>
+</div>
+<script>
+(function() {
+    // Delegated: live search replaces the table, so the elements are looked up on every change.
+    // 3.7.22: the ticked families (account ids, once each: brothers and sisters share one account)
+    function accounts(form) {
+        var seen = {};
+        form.querySelectorAll('input[name="accounts[]"]:checked').forEach(function(b) {
+            seen[b.value] = 1;
+        });
+        return Object.keys(seen);
+    }
+
+    function sync() {
+        var form = document.getElementById('iqu-bulk-form'),
+            btn = document.getElementById('iqu-bulk-btn'),
+            ebtn = document.getElementById('iqu-bulk-email-btn');
+        if (!form) return;
+        if (btn) { // payment links: only ids[] ("Not set up")
+            var n = form.querySelectorAll('input[name="ids[]"]:checked').length;
+            btn.disabled = n === 0;
+            btn.textContent = n ? 'Send payment links to ' + n + ' selected' : 'Send payment links to selected';
+        }
+        if (ebtn && !ebtn.hasAttribute('aria-busy')) { // emails: only accounts[]
+            var a = accounts(form).length;
+            ebtn.disabled = a === 0;
+            ebtn.textContent = a ? 'Send email to selected (' + a + ')' : 'Send email to selected';
+        }
+    }
+    // A row that leaves the page (another page, search or pill) is no longer selected, as when the page reloaded.
+    document.addEventListener('iqu:paged', function(e) {
+        if (!e.target.closest || !e.target.closest('#iqu-bulk-form')) return;
+        document.querySelectorAll(
+            '#iqu-bulk-form tr[hidden] input[name="ids[]"]:checked, #iqu-bulk-form tr[hidden] input[name="accounts[]"]:checked'
+        ).forEach(function(b) {
+            b.checked = false;
+        });
+        var all = document.getElementById('iqu-all');
+        if (all) all.checked = false;
+        sync();
+    });
+    document.addEventListener('change', function(e) {
+        var t = e.target;
+        if (t.id === 'iqu-all') {
+            // "Select all on this page": the rows shown, not the ones waiting on other pages
+            document.querySelectorAll(
+                '#iqu-bulk-form tr:not([hidden]) input[name="ids[]"], #iqu-bulk-form tr:not([hidden]) input[name="accounts[]"]'
+            ).forEach(function(b) {
+                b.checked = t.checked;
             });
-            document.addEventListener('change', function (e) {
-                var t = e.target;
-                if (t.id === 'iqu-all') {
-                    // "Select all on this page": the rows shown, not the ones waiting on other pages
-                    document.querySelectorAll('#iqu-bulk-form tr:not([hidden]) input[name="ids[]"]').forEach(function (b) { b.checked = t.checked; });
-                    sync();
-                } else if (t.name === 'ids[]' && t.form && t.form.id === 'iqu-bulk-form') sync();
-            });
-        })();
-        </script>
-        <?php
+            sync();
+        } else if ((t.name === 'ids[]' || t.name === 'accounts[]') && t.form && t.form.id ===
+            'iqu-bulk-form') sync();
+    });
+    // 3.7.22: Send email to selected — confirm, then POST only the ticked accounts (once each) with the form's nonce
+    document.addEventListener('submit', function(e) {
+        var f = e.target;
+        if (!f || f.id !== 'iqu-bulk-email-form') return;
+        if (f.hasAttribute('data-busy')) {
+            e.preventDefault();
+            return;
+        }
+        var list = document.getElementById('iqu-bulk-form'),
+            ids = list ? accounts(list) : [];
+        var max = parseInt(f.getAttribute('data-max'), 10) || 25;
+        if (!ids.length) {
+            e.preventDefault();
+            return;
+        }
+        if (ids.length > max) {
+            e.preventDefault();
+            window.alert('Please choose at most ' + max + ' families at a time.');
+            return;
+        }
+        if (!window.confirm('Send the email to ' + ids.length + (ids.length === 1 ? ' family?' :
+                ' families?'))) {
+            e.preventDefault();
+            return;
+        }
+        f.querySelectorAll('input[name="accounts[]"]').forEach(function(i) {
+            i.remove();
+        });
+        ids.forEach(function(id) {
+            var i = document.createElement('input');
+            i.type = 'hidden';
+            i.name = 'accounts[]';
+            i.value = id;
+            f.appendChild(i);
+        });
+        f.setAttribute('data-busy', '1');
+        var b = document.getElementById('iqu-bulk-email-btn');
+        if (b) {
+            b.setAttribute('aria-busy', 'true');
+            b.textContent = 'Sending…';
+            setTimeout(function() {
+                b.disabled = true;
+            }, 0);
+        }
+    });
+    // 3.7.21: a row's Send / Resend email — the list's current address (filter, search, page) goes along
+    // for the way back; one send per click ("Sending…", then disabled once the form data is taken).
+    document.addEventListener('submit', function(e) {
+        var f = e.target;
+        if (!f || f.id !== 'iqu-email-form') return;
+        if (f.getAttribute('data-busy')) {
+            e.preventDefault();
+            return;
+        }
+        f.setAttribute('data-busy', '1');
+        var ref = f.querySelector('input[name="_wp_http_referer"]');
+        if (ref) ref.value = window.location.pathname + window.location.search;
+        var b = e.submitter;
+        if (b) {
+            b.setAttribute('data-label', b.textContent);
+            b.textContent = 'Sending…';
+            b.setAttribute('aria-busy', 'true');
+            setTimeout(function() {
+                b.disabled = true;
+            }, 0);
+        }
+    });
+    // Back from the next page (page cache): the buttons work again
+    window.addEventListener('pageshow', function(e) {
+        if (!e.persisted) return;
+        var f = document.getElementById('iqu-email-form');
+        if (f) f.removeAttribute('data-busy');
+        document.querySelectorAll('.iqu-action-btn--email[data-label]').forEach(function(b) {
+            b.textContent = b.getAttribute('data-label');
+            b.disabled = false;
+            b.removeAttribute('aria-busy');
+            b.removeAttribute('data-label');
+        });
+        var bf = document.getElementById('iqu-bulk-email-form'),
+            bb = document.getElementById('iqu-bulk-email-btn'); // 3.7.22
+        if (bf) bf.removeAttribute('data-busy');
+        if (bb) bb.removeAttribute('aria-busy');
+        sync();
+    });
+})();
+</script>
+<?php
     }
 
     /** The Students card (data-iqu-live-region="iqu-students"): printed by the page and by IQU_Pager::ajax(). */
@@ -379,47 +520,63 @@ class IQU_Billing_Page
         $tid   = $local ? 'iqu-students-list' : '';
         $clear = $pager_url(['q' => null, 'per_page' => $pager['per']]);
         ?>
-            <!-- ── Table ─────────────────────────────────────── -->
-            <div class="iqu-card iqu-students-card"<?php echo IQU_Pager::region_attrs('iqu-students', $local); ?>>
-                <form method="get" action="<?php echo esc_url(admin_url('admin.php')); ?>" id="iqu-bulk-form">
-                    <input type="hidden" name="page" value="<?php echo esc_attr(self::BULK_SLUG); ?>">
-                    <div class="iqu-card-head iqu-billing-bulkbar">
-                        <div class="iqu-billing-bulkbar-left">
-                            <button type="submit" class="iqu-btn-primary" id="iqu-bulk-btn" disabled>Send payment links to selected</button>
-                            <span class="iqu-fld-hint" id="iqu-bulk-count">Tick students who are “Not set up”. “Select all” ticks only the students on this page. Brothers and sisters with the same email are billed together.</span>
-                        </div>
-                        <div class="iqu-billing-bulkbar-right">
-                            <?php echo IQU_Pager::head($pager, $pager_url, 'Students per page', $tid); // escaped inside ?>
-                        </div>
-                    </div>
+<!-- ── Table ─────────────────────────────────────── -->
+<div class="iqu-card iqu-students-card" <?php echo IQU_Pager::region_attrs('iqu-students', $local); ?>>
+    <form method="get" action="<?php echo esc_url(admin_url('admin.php')); ?>" id="iqu-bulk-form">
+        <input type="hidden" name="page" value="<?php echo esc_attr(self::BULK_SLUG); ?>">
+        <div class="iqu-card-head iqu-billing-bulkbar">
+            <div class="iqu-billing-bulkbar-left">
+                <button type="submit" class="iqu-btn-primary" id="iqu-bulk-btn" disabled>Send payment links to
+                    selected</button>
+                <?php // 3.7.22: a button of #iqu-bulk-email-form (POST, outside this GET form); the script sends only the ticked accounts[] ?>
+                <button type="submit" class="iqu-btn-ghost iqu-btn-email" id="iqu-bulk-email-btn"
+                    form="iqu-bulk-email-form" disabled>Send email to selected</button>
+                <span class="iqu-fld-hint" id="iqu-bulk-count">Tick “Not set up” students to send payment links, or students already on billing to email their family.<br>Brothers and sisters get one email. “Select all” ticks only this page.</span>
+            </div>
+            <div class="iqu-billing-bulkbar-right">
+                <?php echo IQU_Pager::head($pager, $pager_url, 'Students per page', $tid); // escaped inside ?>
+            </div>
+        </div>
 
-                    <div class="iqu-table-wrap">
-                    <table class="iqu-tbl iqu-billing-tbl iqu-students-tbl"<?php echo $local ? ' id="iqu-students-list"' . IQU_Pager::local_attrs() : ''; ?>>
-                        <caption class="screen-reader-text">Students on monthly tuition. Select a row to open the family page.</caption>
-                        <thead><tr>
-                            <td class="check-column"><label class="screen-reader-text" for="iqu-all">Select all on this page</label><input id="iqu-all" type="checkbox"></td>
-                            <th scope="col">Student and guardian</th><th scope="col">Course</th><th scope="col" class="is-num">Monthly</th><th scope="col">Billing</th><th scope="col">Actions</th>
-                        </tr></thead>
-                        <?php if ($local):
+        <div class="iqu-table-wrap">
+            <table class="iqu-tbl iqu-billing-tbl iqu-students-tbl"
+                <?php echo $local ? ' id="iqu-students-list"' . IQU_Pager::local_attrs() : ''; ?>>
+                <caption class="screen-reader-text">Students on monthly tuition. Select a row to open the family page.
+                </caption>
+                <thead>
+                    <tr>
+                        <td class="check-column"><label class="screen-reader-text" for="iqu-all">Select all on this
+                                page</label><input id="iqu-all" type="checkbox"></td>
+                        <th scope="col">Student and guardian</th>
+                        <th scope="col">Course</th>
+                        <th scope="col" class="is-num">Monthly</th>
+                        <th scope="col">Billing</th>
+                        <th scope="col">Actions</th>
+                    </tr>
+                </thead>
+                <?php if ($local):
                             // every student: what pager.js filters on (the status pill; the search's text)
                             IQU_Pager::local_body($c['rows'], fn(array $r) => (int) $r['reg']['id'], fn(array $r) => ['v-show' => $r['group'], 's' => self::search_text($r)], $c,
                                 '<td colspan="6" class="iqu-empty-state">' . IQU_Pager::none_variants($q, $clear, 'No students here.') . '</td>',
                                 fn(array $r, string $attrs) => self::render_row($r, $attrs));
                         else: ?>
-                        <tbody>
-                        <?php if (!$c['shown_rows']): ?>
-                            <tr><td colspan="6" class="iqu-empty-state"><?php echo $q !== '' ? IQU_Pager::no_results($q, $clear) : 'No students here.'; ?></td></tr>
-                        <?php endif; ?>
-                        <?php foreach ($c['shown_rows'] as $r): self::render_row($r); endforeach; ?>
-                        </tbody>
-                        <?php endif; ?>
-                    </table>
-                    </div>
-                </form>
+                <tbody>
+                    <?php if (!$c['shown_rows']): ?>
+                    <tr>
+                        <td colspan="6" class="iqu-empty-state">
+                            <?php echo $q !== '' ? IQU_Pager::no_results($q, $clear) : 'No students here.'; ?></td>
+                    </tr>
+                    <?php endif; ?>
+                    <?php foreach ($c['shown_rows'] as $r): self::render_row($r); endforeach; ?>
+                </tbody>
+                <?php endif; ?>
+            </table>
+        </div>
+    </form>
 
-                <?php echo IQU_Pager::foot($pager, $pager_url, $tid); // escaped inside ?>
-            </div>
-        <?php
+    <?php echo IQU_Pager::foot($pager, $pager_url, $tid); // escaped inside ?>
+</div>
+<?php
     }
 
     private static function render_row(array $r, string $attrs = ''): void
@@ -433,55 +590,60 @@ class IQU_Billing_Page
         $open = $acc ? self::family_url((int) $acc['id']) : admin_url('admin.php?page=iqu-view-registration&id=' . $id);
         $name = trim($reg['first_name'] . ' ' . $reg['last_name']);
         ?>
-        <tr data-href="<?php echo esc_url($open); ?>"<?php echo $attrs; ?>>
-            <th scope="row" class="check-column">
-                <?php if ($r['group'] === 'not_set_up'): ?>
-                    <label class="screen-reader-text" for="s<?php echo $id; ?>">Select</label>
-                    <input id="s<?php echo $id; ?>" type="checkbox" name="ids[]" value="<?php echo $id; ?>">
-                <?php endif; ?>
-            </th>
-            <td class="iqu-td-name">
-                <div class="iqu-student-cell">
-                    <span class="iqu-avatar" aria-hidden="true"><?php echo esc_html(self::initials($name)); ?></span>
-                    <div class="iqu-student-lines">
-                        <strong><a href="<?php echo esc_url($open); ?>"><?php echo esc_html($name); ?></a></strong>
-                        <span class="iqu-billing-sub">IQU-<?php echo $id; ?></span>
-                        <?php // guardian · email; left out when both are empty, so a 2-line block stays centred on the avatar
+<tr data-href="<?php echo esc_url($open); ?>" <?php echo $attrs; ?>>
+    <th scope="row" class="check-column">
+        <?php if ($r['group'] === 'not_set_up'): ?>
+        <label class="screen-reader-text" for="s<?php echo $id; ?>">Select</label>
+        <input id="s<?php echo $id; ?>" type="checkbox" name="ids[]" value="<?php echo $id; ?>">
+        <?php elseif ($acc): // 3.7.22: on billing → ticked for "Send email to selected" (its own name: links and emails never mix) ?>
+        <label class="screen-reader-text" for="a<?php echo $id; ?>">Select for email</label>
+        <input id="a<?php echo $id; ?>" type="checkbox" name="accounts[]" value="<?php echo (int) $acc['id']; ?>">
+        <?php endif; ?>
+    </th>
+    <td class="iqu-td-name">
+        <div class="iqu-student-cell">
+            <span class="iqu-avatar" aria-hidden="true"><?php echo esc_html(self::initials($name)); ?></span>
+            <div class="iqu-student-lines">
+                <strong><a href="<?php echo esc_url($open); ?>"><?php echo esc_html($name); ?></a></strong>
+                <span class="iqu-billing-sub">IQU-<?php echo $id; ?></span>
+                <?php // guardian · email; left out when both are empty, so a 2-line block stays centred on the avatar
                         $who = implode(' · ', array_filter([$reg['guardian_name'] ? esc_html('Guardian ' . $reg['guardian_name']) : '', self::email_html((string) $reg['email'])]));
                         if ($who !== '') echo '<span class="iqu-billing-sub">' . $who . '</span>'; ?>
-                    </div>
-                </div>
-            </td>
-            <td>
-                <?php if (IQU_Billing_Pricing::course_missing($reg)): ?>
-                    <span class="iqu-chip iqu-chip--gold iqu-course-missing" data-course-missing>Course missing</span>
-                <?php else: ?>
-                    <span class="iqu-course-name"><?php echo self::course_name_html($p['course_label'] ?: 'Course not set'); ?></span>
-                <?php endif; ?>
-                <span class="iqu-billing-sub">
-                    <?php echo esc_html(implode(' · ', array_filter([
+            </div>
+        </div>
+    </td>
+    <td>
+        <?php if (IQU_Billing_Pricing::course_missing($reg)): ?>
+        <span class="iqu-chip iqu-chip--gold iqu-course-missing" data-course-missing>Course missing</span>
+        <?php else: ?>
+        <span
+            class="iqu-course-name"><?php echo self::course_name_html($p['course_label'] ?: 'Course not set'); ?></span>
+        <?php endif; ?>
+        <span class="iqu-billing-sub">
+            <?php echo esc_html(implode(' · ', array_filter([
                         $p['days_per_week'] ? (int) $p['days_per_week'] . ' days/week' : '',
                         [IQU_Database::VIA_ADMIN => 'added by admin', IQU_Database::VIA_IMPORT => 'imported from CSV/Excel'][IQU_Database::created_via($reg)]
                             ?? (IQU_Billing_Service::is_free_month_eligible($reg) ? '' : 'existing student · no free month'),
                     ])) ?: 'Monthly classes'); ?>
-                </span>
-            </td>
-            <td class="is-num iqu-monthly-cell">
-                <?php if ($p['billable']): ?>
-                    <?php if ($p['discount'] > 0): ?>
-                        <span class="iqu-billing-strike"><?php echo esc_html(IQU_Pricing::format($p['gross'])); ?></span>
-                        <strong><?php echo esc_html(IQU_Pricing::format($p['net'])); ?></strong>
-                        <br><span class="iqu-billing-sub"><?php echo esc_html($p['discount_label']); ?></span>
-                    <?php else: ?>
-                        <strong><?php echo esc_html(IQU_Pricing::format($p['net'])); ?></strong>
-                        <?php if (!empty($p['legacy'])): ?><br><span class="iqu-billing-sub">fee chosen at enrollment</span><?php endif; ?>
-                    <?php endif; ?>
-                <?php else: ?>
-                    —
-                <?php endif; ?>
-            </td>
-            <td>
-                <?php
+        </span>
+    </td>
+    <td class="is-num iqu-monthly-cell">
+        <?php if ($p['billable']): ?>
+        <?php if ($p['discount'] > 0): ?>
+        <span class="iqu-billing-strike"><?php echo esc_html(IQU_Pricing::format($p['gross'])); ?></span>
+        <strong><?php echo esc_html(IQU_Pricing::format($p['net'])); ?></strong>
+        <br><span class="iqu-billing-sub"><?php echo esc_html($p['discount_label']); ?></span>
+        <?php else: ?>
+        <strong><?php echo esc_html(IQU_Pricing::format($p['net'])); ?></strong>
+        <?php if (!empty($p['legacy'])): ?><br><span class="iqu-billing-sub">fee chosen at
+            enrollment</span><?php endif; ?>
+        <?php endif; ?>
+        <?php else: ?>
+        —
+        <?php endif; ?>
+    </td>
+    <td>
+        <?php
                 if ($acc) {
                     echo $pill(IQU_Billing_Send::status_chip($acc), self::status_tone($acc['status']));
                     if (!empty($acc['link_outdated']) && empty($acc['stripe_subscription_id'])) echo ' <span class="iqu-chip iqu-chip--gold" data-link-outdated>Link outdated — resend</span>';
@@ -502,22 +664,24 @@ class IQU_Billing_Page
                     if ($p['reason']) echo '<br><span class="iqu-billing-sub">' . esc_html($p['reason']) . '</span>';
                 }
                 ?>
-            </td>
-            <td class="iqu-td-actions">
-                <div class="iqu-billing-actions">
-                <?php if ($acc): ?>
-                    <a class="iqu-action-btn iqu-action-btn--view" href="<?php echo esc_url(admin_url('admin.php?page=' . IQU_Billing_Send::MSG_SLUG . '&account=' . (int) $acc['id'])); ?>">Message</a>
-                <?php elseif ($r['group'] === 'not_set_up'): ?>
-                    <a class="iqu-action-btn iqu-action-btn--primary" href="<?php echo esc_url($send); ?>">Send payment link</a>
-                    <a class="iqu-action-btn" href="<?php echo esc_url($send . '&then=copy'); ?>">Copy message</a>
-                <?php elseif ($r['group'] === 'needs_course'): ?>
-                    <a class="iqu-action-btn iqu-action-btn--view" href="<?php echo esc_url($send); ?>">Choose course</a>
-                <?php endif; ?>
-                <?php echo class_exists('IQU_Billing_Stop_Admin') ? IQU_Billing_Stop_Admin::left_button($reg) : ''; // 3.7.9: on every row; escaped inside ?>
-                </div>
-            </td>
-        </tr>
-        <?php
+    </td>
+    <td class="iqu-td-actions">
+        <div class="iqu-billing-actions">
+            <?php if ($acc): ?>
+            <?php echo IQU_Billing_Send::list_email_button($acc); // 3.7.21: Send / Resend email (submits #iqu-email-form, outside the bulk form); escaped inside ?>
+            <a class="iqu-action-btn iqu-action-btn--view"
+                href="<?php echo esc_url(admin_url('admin.php?page=' . IQU_Billing_Send::MSG_SLUG . '&account=' . (int) $acc['id'])); ?>">Message</a>
+            <?php elseif ($r['group'] === 'not_set_up'): ?>
+            <a class="iqu-action-btn iqu-action-btn--primary" href="<?php echo esc_url($send); ?>">Send payment link</a>
+            <a class="iqu-action-btn" href="<?php echo esc_url($send . '&then=copy'); ?>">Copy message</a>
+            <?php elseif ($r['group'] === 'needs_course'): ?>
+            <a class="iqu-action-btn iqu-action-btn--view" href="<?php echo esc_url($send); ?>">Choose course</a>
+            <?php endif; ?>
+            <?php echo class_exists('IQU_Billing_Stop_Admin') ? IQU_Billing_Stop_Admin::left_button($reg) : ''; // 3.7.9: on every row; escaped inside ?>
+        </div>
+    </td>
+</tr>
+<?php
     }
 
     // ------------------------------------------------------------
@@ -615,7 +779,7 @@ class IQU_Billing_Page
      * and search the admin came from (read from the referer, only when it is that list),
      * otherwise the plain list. Only a known filter key and a sanitised search are kept.
      */
-    public static function list_url_from_referer(): string
+    public static function list_url_from_referer(bool $keep_page = false): string
     {
         $url = admin_url('admin.php?page=' . self::SLUG);
         $ref = (string) wp_get_referer();
@@ -628,6 +792,13 @@ class IQU_Billing_Page
         if ($show !== '' && isset(self::GROUPS[$show])) $args['show'] = $show;
         $search = mb_substr(sanitize_text_field((string) ($q['q'] ?? '')), 0, 100);
         if ($search !== '') $args['q'] = $search;
+        if ($keep_page) { // 3.7.21: also the page size and page (back from a row's Send email)
+            $per = IQU_Pager::per($q);
+            if ($per !== IQU_Pager::DEFAULT) $args['per_page'] = $per;
+            $paged = absint($q['paged'] ?? 0);
+            if ($paged > 1) $args['paged'] = $paged;
+            return $args ? add_query_arg(array_map('rawurlencode', $args), $url) : $url; // encoded: add_query_arg does not
+        }
         return $args ? add_query_arg($args, $url) : $url;
     }
 
@@ -710,7 +881,15 @@ class IQU_Billing_Page
         $done = get_transient(self::TX . get_current_user_id());
         if ($done) {
             delete_transient(self::TX . get_current_user_id());
-            echo '<div class="iqu-card iqu-list-card"><div class="iqu-card-head iqu-list-head"><span class="iqu-card-head-title">Result</span>' . IQU_Pager::client_head('iqu-t-bulk-result', 'Families per page') . '</div>'
+            // 3.7.22: Send email to selected leaves ['kind' => 'email', 'sent', 'not_sent', 'rows'] — the same table, with a summary on top
+            $email = ($done['kind'] ?? '') === 'email';
+            if ($email) {
+                $s = (int) ($done['sent'] ?? 0); $f = (int) ($done['not_sent'] ?? 0);
+                echo '<div class="notice notice-' . ($f ? 'warning' : 'success') . ' inline"><p><strong>' . esc_html($s . ' sent, ' . $f . ' not sent') . '</strong>'
+                    . (!empty($done['note']) ? ' — ' . esc_html($done['note']) : '') . '</p></div>';
+                $done = (array) ($done['rows'] ?? []);
+            }
+            echo '<div class="iqu-card iqu-list-card"><div class="iqu-card-head iqu-list-head"><span class="iqu-card-head-title">' . ($email ? 'Emails' : 'Result') . '</span>' . IQU_Pager::client_head('iqu-t-bulk-result', 'Families per page') . '</div>'
                 . '<div class="iqu-table-wrap"><table class="iqu-tbl iqu-billing-tbl" id="iqu-t-bulk-result"' . IQU_Pager::client_attrs('res') . '><thead><tr><th>Family</th><th>Result</th><th></th></tr></thead><tbody>';
             foreach ($done as $d) {
                 echo '<tr><td>' . esc_html($d['who']) . '</td><td class="iqu-billing-wrap">' . esc_html($d['text']) . '</td><td class="iqu-td-actions">';
@@ -732,52 +911,72 @@ class IQU_Billing_Page
             return;
         }
         ?>
-        <div class="iqu-card">
-            <div class="iqu-card-head">
-                <span class="iqu-card-head-title">Send payment links to <?php echo count($fam); ?> famil<?php echo count($fam) === 1 ? 'y' : 'ies'; ?></span>
-            </div>
-            <div class="iqu-billing-body">
-                <p class="iqu-billing-intro">Check each family's first charge. Every family is charged on the billing day (the <?php echo esc_html(IQU_Billing_Service::billing_day_text()); ?>): new students from the first billing day after their 30 free days, current students from the next billing day (or a later one).</p>
-                <?php if (IQU_Stripe::expected_mode() === 'test'): ?>
-                    <div class="notice notice-warning inline"><p><strong>Test mode:</strong> billing records are created in Stripe test mode and no email goes to families.</p></div>
-                <?php endif; ?>
-            </div>
+<div class="iqu-card">
+    <div class="iqu-card-head">
+        <span class="iqu-card-head-title">Send payment links to <?php echo count($fam); ?>
+            famil<?php echo count($fam) === 1 ? 'y' : 'ies'; ?></span>
+    </div>
+    <div class="iqu-billing-body">
+        <p class="iqu-billing-intro">Check each family's first charge. Every family is charged on the billing day (the
+            <?php echo esc_html(IQU_Billing_Service::billing_day_text()); ?>): new students from the first billing day
+            after their 30 free days, current students from the next billing day (or a later one).</p>
+        <?php if (IQU_Stripe::expected_mode() === 'test'): ?>
+        <div class="notice notice-warning inline">
+            <p><strong>Test mode:</strong> billing records are created in Stripe test mode and no email goes to
+                families.</p>
+        </div>
+        <?php endif; ?>
+    </div>
 
-            <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>">
-                <input type="hidden" name="action" value="<?php echo esc_attr(self::A_BULK); ?>">
-                <?php wp_nonce_field(self::A_BULK); ?>
-                <div class="iqu-table-wrap">
-                <table class="iqu-tbl iqu-billing-tbl">
-                    <thead><tr><th>Send</th><th>Family</th><th>Students</th><th>Monthly</th><th>First charge</th></tr></thead>
-                    <tbody>
+    <form method="post" action="<?php echo esc_url(admin_url('admin-post.php')); ?>">
+        <input type="hidden" name="action" value="<?php echo esc_attr(self::A_BULK); ?>">
+        <?php wp_nonce_field(self::A_BULK); ?>
+        <div class="iqu-table-wrap">
+            <table class="iqu-tbl iqu-billing-tbl">
+                <thead>
+                    <tr>
+                        <th>Send</th>
+                        <th>Family</th>
+                        <th>Students</th>
+                        <th>Monthly</th>
+                        <th>First charge</th>
+                    </tr>
+                </thead>
+                <tbody>
                     <?php foreach ($fam as $key => $f):
                         $types = array_unique(array_map(['IQU_Billing_Service', 'student_type'], $f['regs']));
                         $guardian = trim((string) $f['regs'][0]['guardian_name']); ?>
-                        <tr>
-                            <td><input type="checkbox" name="inc[<?php echo esc_attr($key); ?>]" value="1" checked aria-label="Send to this family"></td>
-                            <td><?php echo esc_html($guardian ?: '—'); ?><br><span class="iqu-billing-sub"><?php echo esc_html($f['email']); ?></span></td>
-                            <td><?php foreach ($f['regs'] as $reg): ?>
-                                    <?php echo esc_html($reg['first_name'] . ' ' . $reg['last_name']); ?> <span class="iqu-billing-sub">(<?php echo esc_html(IQU_Billing_Service::student_type($reg) === 'new' ? 'new' : 'current'); ?>)</span><br>
-                                    <input type="hidden" name="fam[<?php echo esc_attr($key); ?>][]" value="<?php echo (int) $reg['id']; ?>">
-                                <?php endforeach; ?></td>
-                            <td><strong><?php echo esc_html(IQU_Pricing::format((float) $f['total'])); ?></strong></td>
-                            <td><?php echo IQU_Billing_Send::first_charge_field('date[' . $key . ']', 'd' . $key, $f['regs'], '<label class="screen-reader-text" for="d' . esc_attr($key) . '">First charge date</label>'); // 3.7.12; escaped inside ?></td>
-                        </tr>
+                    <tr>
+                        <td><input type="checkbox" name="inc[<?php echo esc_attr($key); ?>]" value="1" checked
+                                aria-label="Send to this family"></td>
+                        <td><?php echo esc_html($guardian ?: '—'); ?><br><span
+                                class="iqu-billing-sub"><?php echo esc_html($f['email']); ?></span></td>
+                        <td><?php foreach ($f['regs'] as $reg): ?>
+                            <?php echo esc_html($reg['first_name'] . ' ' . $reg['last_name']); ?> <span
+                                class="iqu-billing-sub">(<?php echo esc_html(IQU_Billing_Service::student_type($reg) === 'new' ? 'new' : 'current'); ?>)</span><br>
+                            <input type="hidden" name="fam[<?php echo esc_attr($key); ?>][]"
+                                value="<?php echo (int) $reg['id']; ?>">
+                            <?php endforeach; ?>
+                        </td>
+                        <td><strong><?php echo esc_html(IQU_Pricing::format((float) $f['total'])); ?></strong></td>
+                        <td><?php echo IQU_Billing_Send::first_charge_field('date[' . $key . ']', 'd' . $key, $f['regs'], '<label class="screen-reader-text" for="d' . esc_attr($key) . '">First charge date</label>'); // 3.7.12; escaped inside ?>
+                        </td>
+                    </tr>
                     <?php endforeach; ?>
-                    </tbody>
-                </table>
-                </div>
-                <div class="iqu-cpn-actions">
-                    <button type="submit" class="iqu-btn-primary">Create billing and send emails</button>
-                    <a class="iqu-btn-ghost" href="<?php echo esc_url(admin_url('admin.php?page=' . self::SLUG)); ?>">Cancel</a>
-                </div>
-            </form>
-            <div class="iqu-billing-body">
-                <p class="iqu-fld-hint">After sending, each family's WhatsApp message is one click away in the result list.</p>
-            </div>
+                </tbody>
+            </table>
         </div>
+        <div class="iqu-cpn-actions">
+            <button type="submit" class="iqu-btn-primary">Create billing and send emails</button>
+            <a class="iqu-btn-ghost" href="<?php echo esc_url(admin_url('admin.php?page=' . self::SLUG)); ?>">Cancel</a>
         </div>
-        <?php
+    </form>
+    <div class="iqu-billing-body">
+        <p class="iqu-fld-hint">After sending, each family's WhatsApp message is one click away in the result list.</p>
+    </div>
+</div>
+</div>
+<?php
     }
 
     public static function handle_bulk(): void
@@ -815,6 +1014,57 @@ class IQU_Billing_Page
         }
 
         set_transient(self::TX . get_current_user_id(), $out ?: [['who' => '—', 'text' => 'Nothing was selected.']], 300);
+        wp_safe_redirect(admin_url('admin.php?page=' . self::BULK_SLUG));
+        exit;
+    }
+
+    /**
+     * 3.7.22: Send email to selected (Student Billing). POST, nonce, manage_options. accounts[] = billing
+     * account ids, de-duplicated (brothers and sisters share one account → one email per family), at most
+     * BULK_MAX. Each family gets IQU_Billing_Send::send_email() — the Message screen's email for its status.
+     * An account whose students are all Left or Archived, or that is not in the current mode, gets nothing.
+     * The result goes to the bulk result screen.
+     */
+    public static function handle_bulk_email(): void
+    {
+        if (!current_user_can(self::CAP)) wp_die('You do not have permission to do this.', 403);
+        check_admin_referer(self::A_BULK_EMAIL);
+
+        $ids  = array_values(array_unique(array_filter(array_map('absint', (array) wp_unslash($_POST['accounts'] ?? [])))));
+        $rows = [];
+        $sent = 0;
+        $note = '';
+
+        if (!$ids) {
+            $note = 'Nothing was selected.';
+        } elseif (count($ids) > self::BULK_MAX) {
+            $note = 'Please choose at most ' . self::BULK_MAX . ' families at a time. Nothing was sent.';
+        } else {
+            foreach ($ids as $id) {
+                $acc     = IQU_Billing_DB::get_account($id);
+                $members = $acc ? IQU_Billing_DB::get_members($id) : []; // the current mode's students only
+                if (!$acc || !$members) { $rows[] = ['who' => 'Billing record #' . $id, 'text' => 'Not sent — billing record not found.']; continue; }
+
+                $open = false; // at least one student still on the list (not Left, not Archived)
+                foreach ($members as $m) {
+                    $reg = IQU_Database::get_registration((int) $m['registration_id']);
+                    if ($reg && (string) ($reg['left_at'] ?? '') === '' && (string) ($reg['archived_at'] ?? '') === '') { $open = true; break; }
+                }
+                $who = self::family_label($acc);
+                if (!$open) { $rows[] = ['who' => $who, 'account' => $id, 'text' => 'Not sent — every student in this family is marked Left or Archived.']; continue; }
+
+                $ok = IQU_Billing_Send::send_email($acc);
+                if ($ok) $sent++;
+                $rows[] = [
+                    'who'     => $who,
+                    'account' => $id,
+                    'text'    => $ok ? 'Sent to ' . $acc['contact_email'] . '.'
+                        : 'Not sent — ' . (IQU_Billing_Send::email_blocked_reason($acc) ?: 'the email could not be sent. Check the site email settings, or send the message on WhatsApp.'),
+                ];
+            }
+        }
+
+        set_transient(self::TX . get_current_user_id(), ['kind' => 'email', 'sent' => $sent, 'not_sent' => count($rows) - $sent, 'note' => $note, 'rows' => $rows], 300);
         wp_safe_redirect(admin_url('admin.php?page=' . self::BULK_SLUG));
         exit;
     }
